@@ -12,7 +12,7 @@
   "dependencies": {
     "cors": "^2.8.5",
     "express": "^4.18.2",
-    "sqlite3": "^5.1.6"
+    "sqlite3": "^6.0.1"
   },
   "devDependencies": {
     "jest": "^29.7.0",
@@ -23,5 +23,8 @@
     "testEnvironment": "node",
     "collectCoverage": true,
     "coverageDirectory": "coverage"
+  },
+  "overrides": {
+    "tar": "8.1.4"
   }
 }
