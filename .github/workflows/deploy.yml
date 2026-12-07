@@ -1,0 +1,128 @@
+
+name: Recipe Sharing CI/CD Pipeline
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-deploy:
+    runs-on: ubuntu-latest
+
+    env:
+      GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+      GCP_REGION: ${{ secrets.GCP_REGION }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: |
+            backend/package-lock.json
+            frontend/package-lock.json
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: npm ci
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Run backend tests
+        working-directory: backend
+        env:
+          NODE_ENV: test
+        run: npm test
+
+      - name: Run frontend tests
+        working-directory: frontend
+        run: npm test
+
+      - name: Authenticate to Google Cloud
+        if: success() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+          project_id: ${{ secrets.GCP_PROJECT_ID }}
+
+      - name: Set up Google Cloud CLI
+        if: success() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Configure Docker
+        if: success() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        run: |
+          gcloud auth configure-docker ${GCP_REGION}-docker.pkg.dev --quiet
+
+      - name: Build and push backend image
+        if: success() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        run: |
+          IMAGE="${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/recipe-app/recipe-backend:${GITHUB_SHA}"
+          docker build -t "$IMAGE" ./backend
+          docker push "$IMAGE"
+
+      - name: Deploy backend to Cloud Run
+        if: success() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        run: |
+          gcloud run deploy recipe-backend \
+            --image "${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/recipe-app/recipe-backend:${GITHUB_SHA}" \
+            --region "$GCP_REGION" \
+            --platform managed \
+            --allow-unauthenticated \
+            --port 5000 \
+            --min-instances=0 \
+            --max-instances=2
+
+      - name: Build and push frontend image
+        if: success() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        run: |
+          BACKEND_URL=$(gcloud run services describe recipe-backend \
+            --region "$GCP_REGION" \
+            --format='value(status.url)')
+
+          test -n "$BACKEND_URL"
+
+          IMAGE="${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/recipe-app/recipe-frontend:${GITHUB_SHA}"
+
+          docker build \
+            --build-arg VITE_API_URL="$BACKEND_URL" \
+            -t "$IMAGE" ./frontend
+
+          docker push "$IMAGE"
+
+      - name: Deploy frontend to Cloud Run
+        if: success() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        run: |
+          gcloud run deploy recipe-frontend \
+            --image "${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/recipe-app/recipe-frontend:${GITHUB_SHA}" \
+            --region "$GCP_REGION" \
+            --platform managed \
+            --allow-unauthenticated \
+            --port 80 \
+            --min-instances=0 \
+            --max-instances=2
+
+      - name: Get deployed URLs
+        if: success() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        run: |
+          echo "Backend URL:"
+          gcloud run services describe recipe-backend \
+            --region "$GCP_REGION" \
+            --format='value(status.url)'
+
+          echo "Frontend URL:"
+          gcloud run services describe recipe-frontend \
+            --region "$GCP_REGION" \
+            --format='value(status.url)'
