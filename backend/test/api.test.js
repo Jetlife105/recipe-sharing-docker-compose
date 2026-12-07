@@ -140,3 +140,7 @@ describe('Recipe API Tests', () => {
     });
   });
 });
+// Intentional failure to demonstrate CI/CD protection
+test('Intentional pipeline failure', () => {
+  expect(1).toBe(2);
+});
