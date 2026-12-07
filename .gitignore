@@ -49,3 +49,7 @@ logs/
 # Temporary files
 *.tmp
 *.temp
+# Testing and deployment
+coverage/
+backend/data/
+gha-creds-*.json

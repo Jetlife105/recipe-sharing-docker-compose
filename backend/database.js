@@ -1,8 +1,30 @@
+
 const sqlite3 = require('sqlite3').verbose();
 const path = require('path');
+const fs = require('fs');
 
-const dbPath = path.join(__dirname, 'data', 'recipes.db');
+const isTest = process.env.NODE_ENV === 'test';
+
+const dataDir = path.join(__dirname, 'data');
+
+if (!isTest) {
+  fs.mkdirSync(dataDir, { recursive: true });
+}
+
+const dbPath = isTest
+  ? ':memory:'
+  : path.join(dataDir, 'recipes.db');
+
 const db = new sqlite3.Database(dbPath);
+
+// Wait for database initialization
+let resolveReady;
+let rejectReady;
+
+db.ready = new Promise((resolve, reject) => {
+  resolveReady = resolve;
+  rejectReady = reject;
+});
 
 db.serialize(() => {
   db.run(`
@@ -19,11 +41,13 @@ db.serialize(() => {
   db.get("SELECT COUNT(*) as count FROM recipes", (err, row) => {
     if (err) {
       console.error('Error checking recipes count:', err);
+      rejectReady(err);
       return;
     }
-    
+
     if (row.count === 0) {
       console.log('Adding sample recipes...');
+
       const sampleRecipes = [
         {
           name: 'Classic Chocolate Chip Cookies',
@@ -39,11 +63,32 @@ db.serialize(() => {
         }
       ];
 
-      const stmt = db.prepare("INSERT INTO recipes (name, ingredients, instructions, cookTime) VALUES (?, ?, ?, ?)");
+      const stmt = db.prepare(
+        "INSERT INTO recipes (name, ingredients, instructions, cookTime) VALUES (?, ?, ?, ?)"
+      );
+
       sampleRecipes.forEach(recipe => {
-        stmt.run(recipe.name, recipe.ingredients, recipe.instructions, recipe.cookTime);
+        stmt.run(
+          recipe.name,
+          recipe.ingredients,
+          recipe.instructions,
+          recipe.cookTime,
+          err => {
+            if (err) rejectReady(err);
+          }
+        );
       });
-      stmt.finalize();
+
+      stmt.finalize(err => {
+        if (err) {
+          rejectReady(err);
+        } else {
+          resolveReady();
+        }
+      });
+
+    } else {
+      resolveReady();
     }
   });
 });
